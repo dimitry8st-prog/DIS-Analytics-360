@@ -1,16 +1,16 @@
-fastapi==0.115.12
+fastapi==0.168.1
 uvicorn[standard]==0.34.0
 jinja2==3.1.6
-python-multipart==0.0.20
-python-dotenv==1.0.1
+python-multipart==0.0.34
+python-dotenv==1.2.4
 sqlalchemy==2.0.40
 psycopg[binary]==3.2.6
 pandas==2.2.3
 numpy==2.2.4
 openpyxl==3.1.5
 xlrd==2.0.1
-Pillow==11.1.0
-pypdf==5.4.0
+Pillow==13.0.0
+pypdf==7.4.0
 plotly==6.0.1
 kaleido==0.2.1
 celery==5.5.1
@@ -18,5 +18,5 @@ redis==5.2.1
 itsdangerous==2.2.0
 email-validator==2.2.0
 httpx==0.28.1
-pytest==8.3.5
+pytest==9.2.0
 

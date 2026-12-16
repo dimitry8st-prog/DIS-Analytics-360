@@ -112,3 +112,22 @@ def teardown_module():
         Path("test_dis360.db").unlink(missing_ok=True)
     except PermissionError:
         pass
+
+
+def test_invalid_chat_upload_is_removed(monkeypatch, tmp_path):
+    import app.main as main
+    from app.services import FileReadError
+
+    def reject(*args):
+        raise FileReadError("Invalid input")
+
+    monkeypatch.setattr(main.files, "analyze", reject)
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+    from dataclasses import replace
+    monkeypatch.setattr(main.files, "cfg", replace(main.files.cfg, upload_dir=tmp_path))
+    with TestClient(app) as client:
+        client.post("/register", data={"email": "cleanup@example.com", "password": "reliable-password"})
+        chat = client.post("/chat/new", follow_redirects=False).headers["location"]
+        result = client.post(chat + "/upload", files={"data_file": ("bad.csv", b"x", "text/csv")})
+        assert result.status_code == 400
+        assert list(tmp_path.iterdir()) == []

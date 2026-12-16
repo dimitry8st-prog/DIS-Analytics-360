@@ -107,7 +107,7 @@ def index(request: Request):
         user = current_user(request, db)
     if user:
         return RedirectResponse("/dashboard", status_code=303)
-    return templates.TemplateResponse("index.html", {
+    return templates.TemplateResponse(request, "index.html", {
         "request": request,
         "user": user,
         "app_name": cfg.app_name,
@@ -168,7 +168,7 @@ def dashboard(request: Request):
         user = current_user(request, db)
         if not user: return RedirectResponse("/", status_code=303)
         records = db.scalars(select(FileRecord).where(FileRecord.user_id == user.id).order_by(FileRecord.created_at.desc())).all()
-    return templates.TemplateResponse("dashboard.html", {"request": request, "user": user, "records": records, "app_name": cfg.app_name, "error": None})
+    return templates.TemplateResponse(request, "dashboard.html", {"request": request, "user": user, "records": records, "app_name": cfg.app_name, "error": None})
 
 
 @app.get("/chat/{conversation_id}", response_class=HTMLResponse)
@@ -182,7 +182,7 @@ def chat(request: Request, conversation_id: str):
         active = db.get(FileRecord, conversation.active_file_id) if conversation.active_file_id else None
         artifacts = db.scalars(select(Artifact).where(Artifact.conversation_id == conversation.id).order_by(Artifact.created_at.desc())).all()
         messages = list(conversation.messages)
-    return templates.TemplateResponse("chat.html", {"request": request, "user": user, "conversation": conversation, "records": records, "active": active, "artifacts": artifacts, "messages": messages, "app_name": cfg.app_name})
+    return templates.TemplateResponse(request, "chat.html", {"request": request, "user": user, "conversation": conversation, "records": records, "active": active, "artifacts": artifacts, "messages": messages, "app_name": cfg.app_name})
 
 
 @app.post("/chat/new")
@@ -205,6 +205,7 @@ async def chat_upload(request: Request, conversation_id: str, data_file: UploadF
         conversation = db.scalar(select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id))
         if not conversation: raise HTTPException(404, "Чат не найден.")
         await publish(user.id, "upload", "Загружаю и проверяю файл…")
+        path = None
         try:
             file_id, original, kind, total, path = await files.save(data_file)
             result = files.analyze(path, kind)
@@ -217,6 +218,9 @@ async def chat_upload(request: Request, conversation_id: str, data_file: UploadF
             audit(db, "chat_file_uploaded", request_id, user.id, {"file_id": file_id, "kind": kind, "size": total})
             await publish(user.id, "ready", "Файл готов к анализу")
         except FileServiceError as exc:
+            db.rollback()
+            if path is not None:
+                path.unlink(missing_ok=True)
             audit(db, "chat_upload_failed", request_id, user.id, {"error_type": type(exc).__name__})
             await publish(user.id, "error", str(exc))
             raise HTTPException(400, str(exc)) from exc
@@ -308,14 +312,14 @@ async def analyze(
         user = current_user(request, db)
         if not user:
             return RedirectResponse("/", status_code=303)
+        path = None
         try:
             file_id, original, kind, total, path = await files.save(data_file)
             record = FileRecord(id=file_id, user_id=user.id, original_name=original, stored_name=path.name, kind=kind, size_bytes=total)
-            db.add(record)
-            db.commit()
             result = files.analyze(path, kind, analyst_mode, question)
             chart = charts.create(path, chart_type, x_column or None, y_column or None) if kind == "table" else None
             conversation = Conversation(id=uuid4().hex, user_id=user.id, title=f"Анализ {original}")
+            db.add(record)
             db.add(conversation)
             db.flush()
             user_text = question or f"Проанализируй {original}"
@@ -326,14 +330,17 @@ async def analyze(
             db.commit()
             audit(db, "file_analyzed", request_id, user.id, {"file_id": file_id, "kind": kind, "size": total, "mode": analyst_mode})
         except FileServiceError as exc:
+            db.rollback()
+            if path is not None:
+                path.unlink(missing_ok=True)
             audit(db, "analysis_failed", request_id, user.id, {"error_type": type(exc).__name__})
             records = db.scalars(select(FileRecord).where(FileRecord.user_id == user.id).order_by(FileRecord.created_at.desc())).all()
-            return templates.TemplateResponse(
+            return templates.TemplateResponse(request,
                 "dashboard.html",
                 {"request": request, "user": user, "records": records, "app_name": cfg.app_name, "error": str(exc)},
                 status_code=400,
             )
-    return templates.TemplateResponse("result.html", {"request": request, "user": user, "record": record, "result": result, "chart": chart, "request_id": request_id})
+    return templates.TemplateResponse(request, "result.html", {"request": request, "user": user, "record": record, "result": result, "chart": chart, "request_id": request_id})
 
 
 @app.get("/admin", response_class=HTMLResponse)
@@ -343,7 +350,7 @@ def admin(request: Request):
         if not user or not user.is_admin: raise HTTPException(403, "Доступ только администратору.")
         stats = {"users": db.scalar(select(func.count(User.id))), "files": db.scalar(select(func.count(FileRecord.id))), "messages": db.scalar(select(func.count(Message.id))), "errors": db.scalar(select(func.count(AuditLog.id)).where(AuditLog.event.like("%failed%")))}
         logs = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(30)).all()
-    return templates.TemplateResponse("admin.html", {"request": request, "user": user, "stats": stats, "logs": logs})
+    return templates.TemplateResponse(request, "admin.html", {"request": request, "user": user, "stats": stats, "logs": logs})
 
 
 @app.websocket("/ws/status")

@@ -329,15 +329,16 @@ async def analyze(
             ])
             db.commit()
             audit(db, "file_analyzed", request_id, user.id, {"file_id": file_id, "kind": kind, "size": total, "mode": analyst_mode})
-        except FileServiceError as exc:
+        except (FileServiceError, ValueError) as exc:
             db.rollback()
             if path is not None:
                 path.unlink(missing_ok=True)
             audit(db, "analysis_failed", request_id, user.id, {"error_type": type(exc).__name__})
             records = db.scalars(select(FileRecord).where(FileRecord.user_id == user.id).order_by(FileRecord.created_at.desc())).all()
+            message = str(exc).strip() or "Некорректные параметры графика."
             return templates.TemplateResponse(request,
                 "dashboard.html",
-                {"request": request, "user": user, "records": records, "app_name": cfg.app_name, "error": str(exc)},
+                {"request": request, "user": user, "records": records, "app_name": cfg.app_name, "error": message},
                 status_code=400,
             )
     return templates.TemplateResponse(request, "result.html", {"request": request, "user": user, "record": record, "result": result, "chart": chart, "request_id": request_id})

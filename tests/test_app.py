@@ -168,6 +168,62 @@ def test_chart_value_error_after_write_removes_partial_output(monkeypatch, tmp_p
         raise AssertionError("chart parameter error was not raised")
     assert list(output_dir.iterdir()) == []
 
+    def write_then_oserror(self, *args, **kwargs):
+        Path(args[0]).write_text("partial", encoding="utf-8")
+        raise OSError("disk write failed")
+
+    monkeypatch.setattr(BaseFigure, "write_html", write_then_oserror)
+    try:
+        service.create(source, "bar", "region", "revenue")
+    except OSError as exc:
+        assert str(exc) == "disk write failed"
+    else:
+        raise AssertionError("chart write error was not raised")
+    assert list(output_dir.iterdir()) == []
+
+
+def test_analyze_write_error_keeps_disk_and_database_empty(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    import app.main as main
+    from plotly.basedatatypes import BaseFigure
+    from sqlalchemy import select
+
+    from app.database import FileRecord, SessionLocal
+
+    monkeypatch.setattr(main.files, "cfg", replace(main.files.cfg, upload_dir=tmp_path))
+    output_dir = tmp_path / "outputs"
+    output_dir.mkdir()
+    monkeypatch.setattr(main.charts, "cfg", replace(main.charts.cfg, upload_dir=tmp_path, output_dir=output_dir))
+    monkeypatch.setattr(main, "cfg", replace(main.cfg, upload_dir=tmp_path, output_dir=output_dir))
+
+    def write_then_oserror(self, *args, **kwargs):
+        Path(args[0]).write_text("partial", encoding="utf-8")
+        raise OSError("disk write failed")
+
+    monkeypatch.setattr(BaseFigure, "write_html", write_then_oserror)
+    with TestClient(app) as client:
+        registered = client.post(
+            "/register",
+            data={"email": "chart-write@example.com", "password": "reliable-password"},
+            follow_redirects=False,
+        )
+        assert registered.status_code == 303
+        try:
+            result = client.post(
+                "/analyze",
+                data={"chart_type": "bar", "x_column": "region", "y_column": "revenue"},
+                files={"data_file": ("chart-write.csv", b"region,revenue\nNorth,10\n", "text/csv")},
+            )
+        except OSError:
+            result = None
+    assert result is None or result.status_code >= 500
+    assert list(tmp_path.glob("*.csv")) == []
+    assert list(output_dir.iterdir()) == []
+    with SessionLocal() as db:
+        stored = db.scalars(select(FileRecord).where(FileRecord.original_name == "chart-write.csv")).all()
+    assert stored == []
+
 
 def teardown_module():
     try:

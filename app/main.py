@@ -313,6 +313,7 @@ async def analyze(
         if not user:
             return RedirectResponse("/", status_code=303)
         path = None
+        chart = None
         try:
             file_id, original, kind, total, path = await files.save(data_file)
             record = FileRecord(id=file_id, user_id=user.id, original_name=original, stored_name=path.name, kind=kind, size_bytes=total)
@@ -329,11 +330,18 @@ async def analyze(
             ])
             db.commit()
             audit(db, "file_analyzed", request_id, user.id, {"file_id": file_id, "kind": kind, "size": total, "mode": analyst_mode})
-        except (FileServiceError, ValueError) as exc:
+        except Exception as exc:
             db.rollback()
             if path is not None:
                 path.unlink(missing_ok=True)
+            if chart:
+                for key in ("html_url", "png_url"):
+                    name = (chart.get(key) or "").rsplit("/", 1)[-1]
+                    if name:
+                        (cfg.output_dir / name).unlink(missing_ok=True)
             audit(db, "analysis_failed", request_id, user.id, {"error_type": type(exc).__name__})
+            if not isinstance(exc, (FileServiceError, ValueError)):
+                raise
             records = db.scalars(select(FileRecord).where(FileRecord.user_id == user.id).order_by(FileRecord.created_at.desc())).all()
             message = str(exc).strip() or "Некорректные параметры графика."
             return templates.TemplateResponse(request,

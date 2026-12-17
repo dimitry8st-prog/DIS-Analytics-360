@@ -497,7 +497,7 @@ class ChartService:
             except Exception:
                 png_path.unlink(missing_ok=True)
             return {"html_url": f"/outputs/{html_path.name}", "png_url": png_url, "method": f"Тип: {chart_type}; X: {x}; Y: {y or 'частота'}."}
-        except ValueError:
+        except Exception:
             for item in written:
                 item.unlink(missing_ok=True)
             raise

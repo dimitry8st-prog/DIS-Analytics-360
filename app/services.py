@@ -458,32 +458,49 @@ class ChartService:
     def __init__(self, cfg: Settings): self.cfg = cfg
 
     def create(self, path: Path, chart_type: str, x: str | None, y: str | None) -> dict[str, str]:
-        if chart_type not in self.TYPES: raise ValueError("Неизвестный тип графика.")
-        df = FileService(self.cfg).dataframe(path)
-        numeric = list(df.select_dtypes(include=np.number).columns)
-        x = x if x in df.columns else str(df.columns[0])
-        y = y if y in df.columns else (str(numeric[0]) if numeric else None)
-        if chart_type == "histogram": fig = px.histogram(df, x=y or x)
-        elif chart_type == "pie":
-            if y: fig = px.pie(df.groupby(x, as_index=False)[y].sum().head(12), names=x, values=y)
-            else: fig = px.pie(df[x].value_counts().head(12).reset_index(), names=x, values="count")
-        elif chart_type == "scatter": fig = px.scatter(df, x=x, y=y)
-        elif chart_type == "line": fig = px.line(df, x=x, y=y)
-        elif chart_type == "box": fig = px.box(df, x=x, y=y)
-        elif chart_type == "heatmap": fig = px.imshow(df.select_dtypes(include=np.number).corr(), text_auto=True)
-        else: fig = px.bar(df.groupby(x, as_index=False)[y].sum().head(30), x=x, y=y) if y else px.bar(df[x].value_counts().head(30).reset_index(), x=x, y="count")
-        chart_id = uuid4().hex
-        html_name = f"{chart_id}.html"
-        png_name = f"{chart_id}.png"
-        fig.update_layout(template="plotly_white", colorway=["#1976D2", "#F58220", "#2E9D68"])
-        fig.write_html(self.cfg.output_dir / html_name, include_plotlyjs="cdn", full_html=True)
-        png_url = ""
+        if chart_type not in self.TYPES:
+            raise ValueError("Неизвестный тип графика.")
+        written: list[Path] = []
         try:
-            fig.write_image(self.cfg.output_dir / png_name, width=1200, height=700)
-            png_url = f"/outputs/{png_name}"
+            df = FileService(self.cfg).dataframe(path)
+            numeric = list(df.select_dtypes(include=np.number).columns)
+            x = x if x in df.columns else str(df.columns[0])
+            y = y if y in df.columns else (str(numeric[0]) if numeric else None)
+            if chart_type == "histogram":
+                fig = px.histogram(df, x=y or x)
+            elif chart_type == "pie":
+                if y:
+                    fig = px.pie(df.groupby(x, as_index=False)[y].sum().head(12), names=x, values=y)
+                else:
+                    fig = px.pie(df[x].value_counts().head(12).reset_index(), names=x, values="count")
+            elif chart_type == "scatter":
+                fig = px.scatter(df, x=x, y=y)
+            elif chart_type == "line":
+                fig = px.line(df, x=x, y=y)
+            elif chart_type == "box":
+                fig = px.box(df, x=x, y=y)
+            elif chart_type == "heatmap":
+                fig = px.imshow(df.select_dtypes(include=np.number).corr(), text_auto=True)
+            else:
+                fig = px.bar(df.groupby(x, as_index=False)[y].sum().head(30), x=x, y=y) if y else px.bar(df[x].value_counts().head(30).reset_index(), x=x, y="count")
+            chart_id = uuid4().hex
+            html_path = self.cfg.output_dir / f"{chart_id}.html"
+            png_path = self.cfg.output_dir / f"{chart_id}.png"
+            fig.update_layout(template="plotly_white", colorway=["#1976D2", "#F58220", "#2E9D68"])
+            written.append(html_path)
+            fig.write_html(html_path, include_plotlyjs="cdn", full_html=True)
+            png_url = ""
+            try:
+                fig.write_image(png_path, width=1200, height=700)
+                written.append(png_path)
+                png_url = f"/outputs/{png_path.name}"
+            except Exception:
+                png_path.unlink(missing_ok=True)
+            return {"html_url": f"/outputs/{html_path.name}", "png_url": png_url, "method": f"Тип: {chart_type}; X: {x}; Y: {y or 'частота'}."}
         except Exception:
-            pass
-        return {"html_url": f"/outputs/{html_name}", "png_url": png_url, "method": f"Тип: {chart_type}; X: {x}; Y: {y or 'частота'}."}
+            for item in written:
+                item.unlink(missing_ok=True)
+            raise
 
 
 class ExportService:
